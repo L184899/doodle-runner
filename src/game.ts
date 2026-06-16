@@ -3,9 +3,9 @@
 // baner med mållinje). Patterns er løsbare ved konstruksjon.
 import { LEVELS } from './levels';
 
-export type Phase = 'menu' | 'levels' | 'playing' | 'dead' | 'complete';
+export type Phase = 'menu' | 'levels' | 'playing' | 'dead' | 'complete' | 'lab';
 export type Mode = 'free' | 'level';
-export type ObstacleKind = 'spike' | 'gap' | 'platform' | 'hang';
+export type ObstacleKind = 'spike' | 'gap' | 'platform' | 'sawGround' | 'sawHang';
 
 export interface Obstacle {
   kind: ObstacleKind;
@@ -33,7 +33,7 @@ export interface GameState {
 
 const BASE = {
   charW: 46, standH: 86, duckH: 46, beamClear: 60, beamThick: 22,
-  spikeH: 56, spikeW: 42,
+  spikeH: 56, spikeW: 42, sawR: 36,
   gravity: 3000, jumpV: 1180, speed0: 340, accel: 14, speedMax: 1300,
   levelSpeed: 430, fastFallExtra: 2.2, pxPerMeter: 40,
 };
@@ -44,7 +44,7 @@ export function sizes(lay: Layout) {
   return {
     charW: BASE.charW * s, standH: BASE.standH * s, duckH: BASE.duckH * s,
     beamClear: BASE.beamClear * s, beamThick: BASE.beamThick * s,
-    spikeH: BASE.spikeH * s, spikeW: BASE.spikeW * s,
+    spikeH: BASE.spikeH * s, spikeW: BASE.spikeW * s, sawR: BASE.sawR * s,
     gravity, jumpV, speedMax: BASE.speedMax * s,
     airtime: (2 * jumpV) / gravity, apexH: (jumpV * jumpV) / (2 * gravity),
   };
@@ -79,7 +79,6 @@ function makePattern(name: string, startX: number, sz: Sz, J: number, P: number,
       add('platform', 0, w, h, sz.beamThick, false, true);
       len = w; break;
     }
-    case 'hang': { add('hang', 0, sz.spikeW, sz.beamClear); len = sz.spikeW; break; }
     case 'stones': {
       const sub = 0.34 * J, stoneW = sz.spikeW * 1.4, top = 0.16 * P, th = 12 * s;
       const gapW = sub * 3 + stoneW * 2;
@@ -93,6 +92,14 @@ function makePattern(name: string, startX: number, sz: Sz, J: number, P: number,
       const d = Math.max(J * 0.78, sz.spikeW * 3);
       add('platform', d, sz.spikeW * 2, sz.beamClear + sz.beamThick, sz.beamThick, false);
       len = d + sz.spikeW * 2; break;
+    }
+    case 'sawGround': { const w = sz.sawR * 2; add('sawGround', 0, w, w); len = w; break; } // rullende sag → hopp over
+    case 'sawHang': { add('sawHang', 0, sz.sawR * 2, sz.beamClear); len = sz.sawR * 2; break; } // spinnende sag i taket → dukk under
+    case 'sawDouble': { // to saver med trygg bakke mellom → to (eller ett langt) hopp
+      const d = sz.sawR * 2, gap = 0.24 * J;
+      add('sawGround', 0, d, d);
+      add('sawGround', d + gap, d, d);
+      len = d + gap + d; break;
     }
   }
   return { o, len };
@@ -178,8 +185,8 @@ function emitFree(g: GameState, lay: Layout, startX: number): number {
   const J = g.speed * sz.airtime, P = sz.apexH;
   const m = meters(g, lay);
   const pool = ['spike', 'gapS', 'beam', 'block', 'roof'];
-  if (m >= 120) pool.push('spikes2', 'gapM', 'hang', 'highroad');
-  if (m >= 320) pool.push('stones', 'spikeBeam');
+  if (m >= 120) pool.push('spikes2', 'gapM', 'highroad', 'sawGround', 'sawHang');
+  if (m >= 320) pool.push('stones', 'spikeBeam', 'sawDouble');
   const name = g.obstacles.length === 0 ? 'spike' : pool[Math.floor(Math.random() * pool.length)];
   const { o, len } = makePattern(name, startX, sz, J, P, lay.s);
   g.obstacles.push(...o);
@@ -219,7 +226,8 @@ export function update(g: GameState, lay: Layout, dtRaw: number, input: Input) {
   g.ducking = g.onGround && input.duck;
   g.fastFalling = !g.onGround && input.duck;
 
-  for (const o of g.obstacles) o.x -= g.speed * dt;
+  // bakke-sager ruller litt fortere mot deg (kun når synlig → banetiming forblir rettferdig)
+  for (const o of g.obstacles) o.x -= g.speed * (o.kind === 'sawGround' && o.x < lay.W ? 1.12 : 1) * dt;
   g.obstacles = g.obstacles.filter((o) => o.x + o.w > -60 * lay.s);
   if (g.mode === 'free') {
     g.spawnX -= g.speed * dt;
@@ -270,15 +278,18 @@ export function update(g: GameState, lay: Layout, dtRaw: number, input: Input) {
   const curH = g.ducking ? sz.duckH : sz.standH;
   for (const o of g.obstacles) {
     if (!overlapX(o)) continue;
-    if (o.kind === 'spike') {
+    if (o.kind === 'spike' || o.kind === 'sawGround') {
       if (g.yOff < o.h) { die(g, lay); break; }
-    } else if (o.kind === 'hang') {
+    } else if (o.kind === 'sawHang') {
       if (g.yOff + curH > o.h) { die(g, lay); break; }
     } else if (o.kind === 'platform') {
       const botH = o.h - o.thick;
       if (g.onBeam && !o.topSpikes && Math.abs(o.h - g.yOff) < 2 * lay.s) continue; // står oppå
       if (o.solid) { if (g.yOff < o.h - 1) { die(g, lay); break; } }
-      else if (o.topSpikes) { if (g.yOff + curH > botH) { die(g, lay); break; } } // må gli under
+      else if (o.topSpikes) { // gli under ELLER fly høyt over; dø bare ved kontakt (tak under / pigger oppå)
+        const spikeTop = o.h + 18 * lay.s; // piggenes topp = trygt hvis føttene er over
+        if (g.yOff < spikeTop && g.yOff + curH > botH) { die(g, lay); break; }
+      }
       else { if (g.yOff < o.h - 1 && g.yOff + curH > botH) { die(g, lay); break; } }
     } else { // gap
       if (g.yOff <= 1 * lay.s) { g.falling = true; g.onGround = false; g.onBeam = false; g.vy = 90 * lay.s; g.fallT = 0; break; }

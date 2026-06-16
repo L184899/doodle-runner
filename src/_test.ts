@@ -87,15 +87,51 @@ g.obstacles = [ob({ kind: 'platform', x: lay.charX - 10, w: 40, h: 120, thick: 1
 step(g, 3, { jump: false, duck: false });
 check('blokk: død ved å løpe inn i siden', g.phase === 'dead');
 
-// 9) Hengende pigg dreper stående, men ikke duckende
+// 9b) Bakke-sag oppfører seg som pigg: død på bakken, overlever hopp
 g = freshPlaying();
-g.obstacles = [ob({ kind: 'hang', x: lay.charX - 10, w: 40, h: 60 })];
+g.obstacles = [ob({ kind: 'sawGround', x: lay.charX - 10, w: 72, h: 72 })];
 step(g, 3, { jump: false, duck: false });
-check('hang: død stående', g.phase === 'dead');
+check('sag(bakke): død på bakken', g.phase === 'dead');
+
 g = freshPlaying();
-g.obstacles = [ob({ kind: 'hang', x: lay.charX - 10, w: 40, h: 60 })];
+g.speed = 700; // sagene dukker først opp ved høyere fart (free m≥120 / level)
+g.obstacles = [ob({ kind: 'sawGround', x: lay.charX + 250, w: 72, h: 72 })];
+update(g, lay, 1 / 60, { jump: true, duck: false });
+step(g, 40);
+check('sag(bakke): overlever hopp', g.phase === 'playing', `phase=${g.phase}`);
+
+// 9c) Hengende sag oppfører seg som hang: død stående, overlever duckende
+g = freshPlaying();
+g.obstacles = [ob({ kind: 'sawHang', x: lay.charX - 10, w: 72, h: 60 })];
+step(g, 3, { jump: false, duck: false });
+check('sag(heng): død stående', g.phase === 'dead');
+g = freshPlaying();
+g.obstacles = [ob({ kind: 'sawHang', x: lay.charX - 10, w: 72, h: 60 })];
 step(g, 3, { jump: false, duck: true });
-check('hang: overlever duckende', g.phase === 'playing', `phase=${g.phase}`);
+check('sag(heng): overlever duckende', g.phase === 'playing', `phase=${g.phase}`);
+
+// 9d) Roof (plattform m/ pigger oppå): gli under duckende, dø stående, trygt høyt over
+g = freshPlaying();
+g.obstacles = [ob({ kind: 'platform', x: lay.charX - 10, w: 140, h: 82, thick: 22, topSpikes: true })];
+step(g, 3, { jump: false, duck: true });
+check('roof: gli under duckende', g.phase === 'playing', `phase=${g.phase}`);
+g = freshPlaying();
+g.obstacles = [ob({ kind: 'platform', x: lay.charX - 10, w: 140, h: 82, thick: 22, topSpikes: true })];
+step(g, 3, { jump: false, duck: false });
+check('roof: død stående', g.phase === 'dead');
+g = freshPlaying();
+g.onGround = false; g.yOff = 200; // høyt over taket (pigg-topp ~100) → trygt
+g.obstacles = [ob({ kind: 'platform', x: lay.charX - 10, w: 140, h: 82, thick: 22, topSpikes: true })];
+update(g, lay, 1 / 60, { jump: false, duck: false });
+check('roof: trygt når man flyr høyt over', g.phase === 'playing', `phase=${g.phase} yOff=${Math.round(g.yOff)}`);
+
+// 9e) Bakke-sag ruller litt fortere mot deg enn verden (når synlig)
+g = freshPlaying(); g.speed = 600;
+const _sg = ob({ kind: 'sawGround', x: 400, w: 72, h: 72 });
+const _sp = ob({ kind: 'spike', x: 400, w: 42, h: 56 });
+g.obstacles = [_sg, _sp];
+step(g, 10);
+check('sag(bakke): ruller fortere mot deg', _sg.x < _sp.x - 1, `sawX=${Math.round(_sg.x)} spikeX=${Math.round(_sp.x)}`);
 
 // 7) Fast-fall: hold ned i lufta → lander raskere
 function framesToLand(downHeld: boolean): number {
@@ -123,10 +159,10 @@ function solveLevel(idx: number): { phase: string; frames: number } {
     let jump = false, duck = false;
     if (next) {
       const k = next.kind;
-      if (k === 'spike' || k === 'gap' || (k === 'platform' && next.solid)) {
+      if (k === 'spike' || k === 'gap' || k === 'sawGround' || (k === 'platform' && next.solid)) {
         const tC = (next.x + next.w / 2 - cx) / g2.speed;
         if (g2.onGround && tC <= riseT && tC > -0.05) jump = true;
-      } else if (k === 'hang' || (k === 'platform' && !next.solid)) {
+      } else if (k === 'sawHang' || (k === 'platform' && !next.solid)) {
         if (g2.onGround && next.x < cr + 8 && next.x + next.w > cl - 8) duck = true;
       }
     }
@@ -139,6 +175,44 @@ for (const idx of [0, 1, 2]) {
   const r = solveLevel(idx);
   check(`level ${idx + 1} løsbar (når mål uten å dø)`, r.phase === 'complete', `phase=${r.phase}`);
 }
+
+// --- Speedrun-lab (fri 2D-bevegelse) -------------------------------------
+import { createLab, updateLab, resetLab, LAB_DEFAULTS, LAB_MAP, LabState, LabInput } from './lab';
+const T = LAB_DEFAULTS;
+const noIn: LabInput = { left: false, right: false, down: false, jumpPressed: false, dashPressed: false };
+const lstep = (st: LabState, n: number, inp: LabInput = noIn) => { for (let i = 0; i < n; i++) updateLab(st, lay, 1 / 60, inp, T); };
+
+let ls = createLab(lay);
+check('lab: starter på bakken ved startX', ls.onGround && Math.abs(ls.x - LAB_MAP.startX) < 1);
+
+const xStart = ls.x;
+lstep(ls, 30, { ...noIn, right: true });
+check('lab: løper mot høyre', ls.x > xStart + 50 && ls.vx > 0, `x=${Math.round(ls.x)} vx=${Math.round(ls.vx)}`);
+lstep(ls, 150, noIn);
+check('lab: friksjon stopper helten', Math.abs(ls.vx) < 1, `vx=${ls.vx.toFixed(2)}`);
+
+ls = createLab(lay);
+updateLab(ls, lay, 1 / 60, { ...noIn, jumpPressed: true }, T);
+check('lab: hopp gjør luftbåren', !ls.onGround && ls.vy > 0);
+lstep(ls, 240, noIn);
+check('lab: lander igjen', ls.onGround && Math.abs(ls.y) < 1, `y=${ls.y.toFixed(2)}`);
+
+ls = createLab(lay); ls.x = (LAB_MAP.gapStart + LAB_MAP.gapWidth / 2) * lay.s; ls.onGround = false;
+let fell = false;
+for (let i = 0; i < 240 && Math.abs(ls.x - LAB_MAP.startX) > 1; i++) { updateLab(ls, lay, 1 / 60, noIn, T); if (ls.y < -10) fell = true; }
+check('lab: faller ned i hullet', fell);
+check('lab: respawner ved start (ingen død)', Math.abs(ls.x - LAB_MAP.startX) < 1 && ls.onGround, `x=${Math.round(ls.x)}`);
+
+ls = createLab(lay); ls.facing = 1;
+updateLab(ls, lay, 1 / 60, { ...noIn, dashPressed: true }, T);
+check('lab: dash gir horisontal burst', ls.vx >= T.dashSpeed - 1, `vx=${Math.round(ls.vx)}`);
+
+ls = createLab(lay); ls.onGround = false; ls.coyoteT = T.coyote; // nettopp forlatt kanten
+updateLab(ls, lay, 1 / 60, { ...noIn, jumpPressed: true }, T);
+check('lab: coyote-time lar deg hoppe like etter kanten', ls.vy > 0, `vy=${Math.round(ls.vy)}`);
+
+ls = createLab(lay); ls.x = 999 * lay.s; resetLab(ls, lay);
+check('lab: resetLab setter helten tilbake til start', Math.abs(ls.x - LAB_MAP.startX) < 1 && ls.vx === 0);
 
 console.log(`\n${pass} ok, ${fail} fail`);
 if (fail) (globalThis as { process?: { exitCode: number } }).process!.exitCode = 1;

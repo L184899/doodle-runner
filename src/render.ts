@@ -4,7 +4,7 @@ import {
 } from './game';
 import { LEVELS } from './levels';
 import {
-  beginFrame, inkLine, inkPath, inkEllipse, inkFillEllipse, hatch,
+  beginFrame, inkLine, inkPath, inkEllipse, inkFill, inkFillEllipse, hatch,
 } from './sketch';
 
 const INK = '#284f9e';
@@ -23,7 +23,7 @@ function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, 
   ctx.globalAlpha = 1;
 }
 
-function drawPaper(ctx: CanvasRenderingContext2D, lay: Layout) {
+export function drawPaper(ctx: CanvasRenderingContext2D, lay: Layout) {
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, lay.W, lay.H);
   const s = lay.s;
@@ -95,7 +95,34 @@ function drawGround(ctx: CanvasRenderingContext2D, lay: Layout, g: GameState) {
   }
 }
 
-function drawObstacle(ctx: CanvasRenderingContext2D, lay: Layout, o: Obstacle) {
+// Spinnende sagblad: røde tenner (fare) + papir-skive med blå rand, nav og eiker.
+function drawSaw(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, ang: number) {
+  const nT = 9, inner = R * 0.72;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(ang);
+  const pts: [number, number][] = [];
+  for (let i = 0; i < nT * 2; i++) {
+    const a = (i / (nT * 2)) * Math.PI * 2;
+    const rad = i % 2 === 0 ? R : inner;
+    pts.push([Math.cos(a) * rad, Math.sin(a) * rad]);
+  }
+  inkFill(ctx, pts, RED, 1.3);                                  // taggete rød ring
+  inkPath(ctx, pts, { color: RED, width: 1.6, close: true, amp: 1 });
+  const disc = inner * 0.92;
+  inkFillEllipse(ctx, 0, 0, disc, disc, PAPER, 1.4);            // skive
+  inkEllipse(ctx, 0, 0, disc, disc, { color: INK, width: 2.6, amp: 1.4 });
+  for (let k = 0; k < 3; k++) {                                 // eiker
+    const a = (k / 3) * Math.PI * 2;
+    inkLine(ctx, 0, 0, Math.cos(a) * disc * 0.78, Math.sin(a) * disc * 0.78, { color: INK, width: 2.4 });
+  }
+  inkFillEllipse(ctx, 0, 0, R * 0.16, R * 0.16, PAPER, 1);      // nav
+  inkEllipse(ctx, 0, 0, R * 0.16, R * 0.16, { color: INK, width: 2.2 });
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(0, 0, R * 0.06, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawObstacle(ctx: CanvasRenderingContext2D, lay: Layout, o: Obstacle, g: GameState) {
   const s = lay.s, gy = lay.groundY;
   if (o.kind === 'spike') {
     const cx = o.x + o.w / 2;
@@ -104,17 +131,6 @@ function drawObstacle(ctx: CanvasRenderingContext2D, lay: Layout, o: Obstacle) {
     inkLine(ctx, cx - 6 * s, gy - 6 * s, cx, gy - o.h * 0.5, { color: RED, width: 1.2 });
     inkLine(ctx, cx + 6 * s, gy - 6 * s, cx + 2 * s, gy - o.h * 0.5, { color: RED, width: 1.2 });
     ctx.globalAlpha = 1;
-  } else if (o.kind === 'hang') {
-    // lavt "tak" med pigger som henger ned (o.h = lethal bunn) → dukk under
-    const botY = gy - o.h;            // nedre kant pigger henger til
-    const barH = 16 * s, barY = botY - 30 * s; // blått tak-bjelke
-    const x0 = o.x - 6 * s, x1 = o.x + o.w + 6 * s;
-    inkPath(ctx, [[x0, barY], [x1, barY], [x1, barY + barH], [x0, barY + barH]], { color: INK, width: 2.8, close: true, passes: 2, amp: 1.4 });
-    hatch(ctx, x0 + 3 * s, barY + 3 * s, x1 - x0 - 6 * s, barH - 6 * s, { color: INK, width: 1, gap: 9 * s, alpha: 0.4 });
-    const tw = 16 * s; // pigger ned fra bjelken
-    for (let tx = x0 + tw * 0.4; tx < x1 - tw * 0.4; tx += tw) {
-      inkPath(ctx, [[tx, barY + barH], [tx + tw, barY + barH], [tx + tw * 0.5, botY]], { color: RED, width: 2.2, close: true });
-    }
   } else if (o.kind === 'platform') {
     const topY = gy - o.h;               // toppflate
     const rectH = o.solid ? o.h : o.thick; // blokk når helt til bakken
@@ -126,6 +142,24 @@ function drawObstacle(ctx: CanvasRenderingContext2D, lay: Layout, o: Obstacle) {
         inkPath(ctx, [[sx, topY], [sx + sw * 0.5, topY - 18 * s], [sx + sw, topY]], { color: RED, width: 2.2, close: true });
       }
     }
+  } else if (o.kind === 'sawGround') {
+    const R = o.w / 2, cx = o.x + R, cy = gy - R;               // hviler på bakken og ruller
+    ctx.globalAlpha = 0.4;                                      // fartslinjer bak → ruller mot deg
+    for (let i = 0; i < 3; i++) {
+      const yy = cy - R * 0.45 + i * R * 0.45;
+      inkLine(ctx, cx + R + 7 * s, yy, cx + R + 7 * s + (16 + i * 7) * s, yy, { color: PENCIL, width: 2 });
+    }
+    ctx.globalAlpha = 1;
+    const ang = -(g.dist * 1.12) / Math.max(1, R) + o.x * 0.02; // ekte rulling (matcher rulle-farten)
+    drawSaw(ctx, cx, cy, R, ang);
+  } else if (o.kind === 'sawHang') {
+    const R = o.w / 2, cx = o.x + R;
+    const botY = gy - o.h;                                      // dødelig underkant (dukk under)
+    const cy = botY - R;
+    inkLine(ctx, cx, cy - R, cx, 0, { color: INK, width: 3, amp: 1.2 });   // opphengsarm til toppen
+    inkFillEllipse(ctx, cx, cy - R, 4 * s, 4 * s, INK, 0.6);    // feste-knott
+    const ang = g.dist / Math.max(1, R) + o.x * 0.02;
+    drawSaw(ctx, cx, cy, R, ang);
   }
 }
 
@@ -246,9 +280,13 @@ function drawHud(ctx: CanvasRenderingContext2D, lay: Layout, g: GameState) {
 // --- UI-knapp-geometri (delt med main for klikk) --------------------------
 export interface Rect { x: number; y: number; w: number; h: number; }
 
-export function menuButtons(lay: Layout): { levels: Rect; free: Rect } {
-  const s = lay.s, cx = lay.W / 2, w = Math.min(280 * s, lay.W * 0.72), h = 58 * s, y0 = lay.H * 0.46;
-  return { levels: { x: cx - w / 2, y: y0, w, h }, free: { x: cx - w / 2, y: y0 + h + 18 * s, w, h } };
+export function menuButtons(lay: Layout): { levels: Rect; free: Rect; lab: Rect } {
+  const s = lay.s, cx = lay.W / 2, w = Math.min(280 * s, lay.W * 0.72), h = 56 * s, gap = 16 * s, y0 = lay.H * 0.42;
+  return {
+    levels: { x: cx - w / 2, y: y0, w, h },
+    free: { x: cx - w / 2, y: y0 + (h + gap), w, h },
+    lab: { x: cx - w / 2, y: y0 + 2 * (h + gap), w, h },
+  };
 }
 
 export function levelButtons(lay: Layout): { cells: Rect[]; back: Rect } {
@@ -306,6 +344,7 @@ function drawMenu(ctx: CanvasRenderingContext2D, lay: Layout) {
   const b = menuButtons(lay);
   drawBtn(ctx, lay, b.levels, 'levler', INK);
   drawBtn(ctx, lay, b.free, 'free · rekord', RED);
+  drawBtn(ctx, lay, b.lab, 'speedrun-lab', INK);
 }
 
 function drawLevelSelect(ctx: CanvasRenderingContext2D, lay: Layout, g: GameState) {
@@ -377,7 +416,7 @@ export function render(ctx: CanvasRenderingContext2D, lay: Layout, g: GameState)
   drawPaper(ctx, lay);
   drawParallax(ctx, lay, g);
   drawGround(ctx, lay, g);
-  for (const o of g.obstacles) drawObstacle(ctx, lay, o);
+  for (const o of g.obstacles) drawObstacle(ctx, lay, o, g);
   drawChar(ctx, lay, g);
   drawParticles(ctx, lay, g);
   ctx.restore();
